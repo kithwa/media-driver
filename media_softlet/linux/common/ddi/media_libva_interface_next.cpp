@@ -1108,6 +1108,49 @@ VAStatus MediaLibvaInterfaceNext::CreateContext (
     {
         return VA_STATUS_ERROR_INVALID_CONFIG;
     }
+
+    const char *configType = "invalid";
+    if (mediaDrvCtx->m_capsNext->m_capsTable->IsDecConfigId(configId))
+    {
+        configType = "decode";
+    }
+    else if (mediaDrvCtx->m_capsNext->m_capsTable->IsEncConfigId(configId))
+    {
+        configType = "encode";
+    }
+    else if (mediaDrvCtx->m_capsNext->m_capsTable->IsVpConfigId(configId))
+    {
+        configType = "vp";
+    }
+
+    ConfigLinux *configItem = mediaDrvCtx->m_capsNext->m_capsTable->QueryConfigItemFromIndex(configId);
+    if (configItem != nullptr)
+    {
+        fprintf(
+            stderr,
+            "[IHD_GUID_EQUIV] InterfaceNext::CreateContext cfgType=%s configId=%u profile=%d entrypoint=%d iDeviceId=0x%04x platformDevice=0x%04x rev=0x%04x\n",
+            configType,
+            configId,
+            static_cast<int>(configItem->profile),
+            static_cast<int>(configItem->entrypoint),
+            mediaDrvCtx->iDeviceId,
+            mediaDrvCtx->platform.usDeviceID,
+            mediaDrvCtx->platform.usRevId);
+    }
+    else
+    {
+        fprintf(
+            stderr,
+            "[IHD_GUID_EQUIV] InterfaceNext::CreateContext cfgType=%s configId=%u profile=%d entrypoint=%d iDeviceId=0x%04x platformDevice=0x%04x rev=0x%04x\n",
+            configType,
+            configId,
+            -1,
+            -1,
+            mediaDrvCtx->iDeviceId,
+            mediaDrvCtx->platform.usDeviceID,
+            mediaDrvCtx->platform.usRevId);
+    }
+
     if(renderTargetsNum > 0)
     {
         DDI_CHK_NULL(renderTarget,            "nullptr renderTarget",            VA_STATUS_ERROR_INVALID_PARAMETER);

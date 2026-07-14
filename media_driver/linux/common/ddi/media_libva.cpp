@@ -2399,6 +2399,16 @@ VAStatus DdiMedia_CreateConfig (
     DDI_CHK_NULL(mediaCtx, "nullptr mediaCtx", VA_STATUS_ERROR_INVALID_CONTEXT);
     DDI_CHK_NULL(mediaCtx->m_caps, "nullptr m_caps", VA_STATUS_ERROR_INVALID_CONTEXT);
 
+    // Linux VA-API does not carry DXVA GUIDs; log profile/entrypoint and hardware identity instead.
+    fprintf(
+        stderr,
+        "[IHD_GUID_EQUIV] DdiMedia_CreateConfig profile=%d entrypoint=%d iDeviceId=0x%04x platformDevice=0x%04x rev=0x%04x\n",
+        static_cast<int>(profile),
+        static_cast<int>(entrypoint),
+        mediaCtx->iDeviceId,
+        mediaCtx->platform.usDeviceID,
+        mediaCtx->platform.usRevId);
+
     return mediaCtx->m_caps->CreateConfig(
             profile, entrypoint, attrib_list, num_attribs, config_id);
 }
@@ -3172,6 +3182,42 @@ VAStatus DdiMedia_CreateContext (
     }
 
     VAStatus vaStatus = VA_STATUS_SUCCESS;
+    const char *configType = "invalid";
+    if (mediaDrvCtx->m_caps->IsDecConfigId(config_id))
+    {
+        configType = "decode";
+    }
+    else if (mediaDrvCtx->m_caps->IsEncConfigId(config_id))
+    {
+        configType = "encode";
+    }
+    else if (mediaDrvCtx->m_caps->IsVpConfigId(config_id))
+    {
+        configType = "vp";
+    }
+
+    VAProfile    cfgProfile    = VAProfileNone;
+    VAEntrypoint cfgEntrypoint = VAEntrypointVLD;
+    int32_t      cfgNumAttribs = 0;
+    VAStatus     queryStatus   = mediaDrvCtx->m_caps->QueryConfigAttributes(
+        config_id,
+        &cfgProfile,
+        &cfgEntrypoint,
+        nullptr,
+        &cfgNumAttribs);
+
+    fprintf(
+        stderr,
+        "[IHD_GUID_EQUIV] DdiMedia_CreateContext cfgType=%s config_id=%u profile=%d entrypoint=%d iDeviceId=0x%04x platformDevice=0x%04x rev=0x%04x queryStatus=%d\n",
+        configType,
+        config_id,
+        static_cast<int>(cfgProfile),
+        static_cast<int>(cfgEntrypoint),
+        mediaDrvCtx->iDeviceId,
+        mediaDrvCtx->platform.usDeviceID,
+        mediaDrvCtx->platform.usRevId,
+        static_cast<int>(queryStatus));
+
     if(mediaDrvCtx->m_caps->IsDecConfigId(config_id))
     {
         vaStatus = DdiDecode_CreateContext(ctx, config_id - DDI_CODEC_GEN_CONFIG_ATTRIBUTES_DEC_BASE, picture_width, picture_height, flag, render_targets, num_render_targets, context);
@@ -7500,6 +7546,11 @@ VAStatus DdiMedia_ExportSurfaceHandle(
 //!
 VAStatus __vaDriverInit(VADriverContextP ctx )
 {
+    fprintf(stderr,
+        "[IHD_CUSTOM_LOG] __vaDriverInit called (new build marker) pid=%d build=%s %s\\n",
+        getpid(),
+        __DATE__,
+        __TIME__);
     return DdiMedia__Initialize(ctx, nullptr, nullptr);
 }
 

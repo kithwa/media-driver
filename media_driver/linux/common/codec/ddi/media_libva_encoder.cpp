@@ -237,6 +237,18 @@ VAStatus DdiEncode_CreateContext(
             &feiFunction);
     DDI_CHK_RET(vaStatus, "Invalide config_id!");
 
+    fprintf(
+        stderr,
+        "[IHD_GUID_EQUIV] DdiEncode_CreateContext config_id=%u profile=%d entrypoint=%d rcMode=%u feiFunction=%u iDeviceId=0x%04x platformDevice=0x%04x rev=0x%04x\n",
+        config_id,
+        static_cast<int>(profile),
+        static_cast<int>(entrypoint),
+        rcMode,
+        feiFunction,
+        mediaDrvCtx->iDeviceId,
+        mediaDrvCtx->platform.usDeviceID,
+        mediaDrvCtx->platform.usRevId);
+
     vaStatus = mediaDrvCtx->m_caps->CheckEncodeResolution(
             profile,
             picture_width,

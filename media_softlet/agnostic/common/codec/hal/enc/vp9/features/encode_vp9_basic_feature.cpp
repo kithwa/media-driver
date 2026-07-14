@@ -26,6 +26,7 @@
 
 #include "encode_utils.h"
 #include "encode_allocator.h"
+#include <stdio.h>
 
 #include "encode_vp9_basic_feature.h"
 #include "encode_vp9_vdenc_const_settings.h"
@@ -347,14 +348,17 @@ MOS_STATUS Vp9BasicFeature::GetTrackedBuffers()
 {
     ENCODE_FUNC_CALL();
 
+    fprintf(stderr, "[IHD_CUSTOM_LOG] Vp9BasicFeature::GetTrackedBuffers enter frameNum=%u\\n", m_frameNum);
+
     ENCODE_CHK_NULL_RETURN(m_trackedBuf);
     ENCODE_CHK_NULL_RETURN(m_vp9PicParams);
     ENCODE_CHK_NULL_RETURN(m_allocator);
 
     auto currRefList = m_ref.GetCurrRefList();
-    ENCODE_CHK_STATUS_RETURN(m_trackedBuf->Acquire(currRefList, false, true));
+    ENCODE_CHK_STATUS_RETURN(m_trackedBuf->Acquire(currRefList, false, false));
 
     auto currIndex = m_trackedBuf->GetCurrIndex();
+    fprintf(stderr, "[IHD_CUSTOM_LOG] Vp9BasicFeature::GetTrackedBuffers acquired currIndex=%u lazyRelease=%s\\n", currIndex, "false");
 
     m_resMbCodeBuffer = m_trackedBuf->GetBuffer(BufferType::mbCodedBuffer, currIndex);
     ENCODE_CHK_NULL_RETURN(m_resMbCodeBuffer);
