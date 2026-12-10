@@ -5659,10 +5659,33 @@ VAStatus DdiMedia_PutImage(
             return VA_STATUS_ERROR_SURFACE_BUSY;
         }
 
-        if (src_width == dest_width && src_height == dest_height &&
+        bool fullImageCopy = src_width == dest_width && src_height == dest_height &&
             src_width == vaimg->width && src_height == vaimg->height &&
             src_width == mediaSurface->iWidth && src_height == mediaSurface->iHeight &&
-            mediaSurface->data_size == vaimg->data_size)
+            mediaSurface->data_size == vaimg->data_size;
+        if (fullImageCopy)
+        {
+            fullImageCopy = vaimg->num_planes > 0 && vaimg->num_planes <= 3 &&
+                vaimg->offsets[0] == 0 && vaimg->pitches[0] == mediaSurface->iPitch;
+            if (fullImageCopy && vaimg->num_planes > 1)
+            {
+                uint32_t realChromaHeight    = 0;
+                uint32_t alignedChromaHeight = 0;
+                uint32_t chromaPitch         = 0;
+                DdiMedia_GetChromaPitchHeight(DdiMedia_MediaFormatToOsFormat(mediaSurface->format), mediaSurface->iPitch, mediaSurface->iRealHeight, &chromaPitch, &realChromaHeight);
+                DdiMedia_GetChromaPitchHeight(DdiMedia_MediaFormatToOsFormat(mediaSurface->format), mediaSurface->iPitch, mediaSurface->iHeight, &chromaPitch, &alignedChromaHeight);
+
+                uint32_t chromaOffset = mediaSurface->iPitch * mediaSurface->iHeight;
+                fullImageCopy = vaimg->pitches[1] == chromaPitch && vaimg->offsets[1] == chromaOffset;
+                if (fullImageCopy && vaimg->num_planes > 2)
+                {
+                    fullImageCopy = vaimg->pitches[2] == chromaPitch &&
+                        vaimg->offsets[2] == chromaOffset + chromaPitch * alignedChromaHeight;
+                }
+            }
+        }
+
+        if (fullImageCopy)
         {
             //Copy data from image to surface
             MOS_STATUS eStatus = MOS_SecureMemcpy(surfData, vaimg->data_size, imageData, vaimg->data_size);
