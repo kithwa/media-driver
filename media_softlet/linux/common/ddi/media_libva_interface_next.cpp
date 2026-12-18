@@ -4126,8 +4126,8 @@ VAStatus MediaLibvaInterfaceNext::GenerateVaImgFromMediaFormat(
         vaimg->pitches[1]               =
         vaimg->pitches[2]               = mediaSurface->iPitch;
         vaimg->offsets[0]               = 0;
-        vaimg->offsets[1]               = mediaSurface->iHeight * mediaSurface->iPitch;
-        vaimg->offsets[2]               = vaimg->offsets[1] + 2;
+        vaimg->offsets[1]               = offsetU;
+        vaimg->offsets[2]               = offsetV;
         break;
     case Media_Format_Y410:
     case Media_Format_AYUV:
@@ -4162,16 +4162,8 @@ VAStatus MediaLibvaInterfaceNext::GenerateVaImgFromMediaFormat(
         vaimg->pitches[1]               =
         vaimg->pitches[2]               = mediaSurface->iPitch;
         vaimg->offsets[0]               = 0;
-        if(MEDIA_IS_WA(&mediaCtx->WaTable, WaDisableGmmLibOffsetInDeriveImage))
-        {
-            vaimg->offsets[1]           = mediaSurface->iHeight * mediaSurface->iPitch;
-            vaimg->offsets[2]           = vaimg->offsets[1] + 1;
-        }
-        else
-        {
-            vaimg->offsets[1]           = offsetU;
-            vaimg->offsets[2]           = offsetV;
-        }
+        vaimg->offsets[1]           = offsetU;
+        vaimg->offsets[2]           = offsetV;
         break;
     }
 
