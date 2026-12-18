@@ -700,6 +700,12 @@ VAStatus DdiMediaUtil_AllocateSurface(
                         }
                     }
                 }
+
+                if (IS_RGB_DDI_MEDIA_FORMAT(format) &&
+                    !MEDIA_IS_SKU(&mediaDrvCtx->SkuTable, FtrTileY))
+                {
+                    gmmParams.Flags.Info.Tile4 = true;
+                }
                 break;
             case TILING_X:
                 gmmParams.Flags.Info.TiledX    = true;

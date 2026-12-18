@@ -646,6 +646,7 @@ static VAStatus DdiMedia_GetChromaPitchHeight(
     switch(fourcc)
     {
         case VA_FOURCC_NV12:
+        case VA_FOURCC_NV21:
         case VA_FOURCC_P010:
         case VA_FOURCC_P012:
         case VA_FOURCC_P016:
@@ -661,6 +662,7 @@ static VAStatus DdiMedia_GetChromaPitchHeight(
         case VA_FOURCC_422H:
         case VA_FOURCC_444P:
         case VA_FOURCC_RGBP:
+        case VA_FOURCC_BGRP:
             *chromaHeight = height;
             *chromaPitch = pitch;
             break;
@@ -5660,42 +5662,95 @@ VAStatus DdiMedia_PutImage(
             return VA_STATUS_ERROR_SURFACE_BUSY;
         }
 
-        if (src_width == dest_width && src_height == dest_height &&
+        uint32_t surfacePitches[3] = {mediaSurface->iPitch, 0, 0};
+        uint32_t surfaceOffsets[3] = {0, 0, 0};
+        uint32_t chromaPitch = 0;
+        uint32_t chromaHeight = 0;
+
+        bool validLayout = vaimg->num_planes > 0 && vaimg->num_planes <= 3 &&
+            src_width > 0 && src_height > 0;
+
+        if (validLayout && vaimg->num_planes > 1)
+        {
+            uint32_t alignedChromaHeight = 0;
+            uint32_t fourcc = DdiMedia_MediaFormatToOsFormat(mediaSurface->format);
+            DdiMedia_GetChromaPitchHeight(fourcc, mediaSurface->iPitch, src_height,
+                &chromaPitch, &chromaHeight);
+            DdiMedia_GetChromaPitchHeight(fourcc, mediaSurface->iPitch, mediaSurface->iHeight,
+                &chromaPitch, &alignedChromaHeight);
+
+            uint64_t plane1Offset = (uint64_t)mediaSurface->iPitch * mediaSurface->iHeight;
+            uint64_t plane2Offset = plane1Offset + (uint64_t)chromaPitch * alignedChromaHeight;
+            validLayout = chromaPitch != 0 && chromaHeight != 0 && alignedChromaHeight != 0 &&
+                plane1Offset <= UINT32_MAX && plane2Offset <= UINT32_MAX;
+            surfacePitches[1] = surfacePitches[2] = chromaPitch;
+            surfaceOffsets[1] = (uint32_t)plane1Offset;
+            surfaceOffsets[2] = (uint32_t)plane2Offset;
+        }
+
+        if (validLayout && DdiMediaUtil_IsExternalSurface(mediaSurface) &&
+            mediaSurface->pSurfDesc &&
+            mediaSurface->pSurfDesc->uiVaMemType == VA_SURFACE_ATTRIB_MEM_TYPE_USER_PTR &&
+            mediaSurface->TileType == TILING_NONE)
+        {
+            validLayout = mediaSurface->pSurfDesc->uiPlanes == vaimg->num_planes;
+            for (uint32_t plane = 0; validLayout && plane < vaimg->num_planes; ++plane)
+            {
+                surfacePitches[plane] = mediaSurface->pSurfDesc->uiPitches[plane];
+                surfaceOffsets[plane] = mediaSurface->pSurfDesc->uiOffsets[plane];
+                validLayout = surfacePitches[plane] != 0;
+            }
+        }
+
+        uint64_t mappedSurfaceSize = mediaSurface->pShadowBuffer ?
+            mediaSurface->pShadowBuffer->iSize : mediaSurface->data_size;
+        uint64_t mappedImageSize = vaimg->data_size;
+        if (buf->pSurface && buf->pSurface->pShadowBuffer)
+        {
+            mappedImageSize = std::min(mappedImageSize, (uint64_t)buf->pSurface->pShadowBuffer->iSize);
+        }
+        for (uint32_t plane = 0; validLayout && plane < vaimg->num_planes; ++plane)
+        {
+            uint32_t rows = plane == 0 ? src_height : chromaHeight;
+            uint32_t rowSize = std::min(surfacePitches[plane], vaimg->pitches[plane]);
+            validLayout = rows != 0 && rowSize != 0 &&
+                (uint64_t)vaimg->offsets[plane] + (uint64_t)(rows - 1) * vaimg->pitches[plane] + rowSize <= mappedImageSize &&
+                (uint64_t)surfaceOffsets[plane] + (uint64_t)(rows - 1) * surfacePitches[plane] + rowSize <= mappedSurfaceSize;
+        }
+
+        if (!validLayout)
+        {
+            DdiMedia_UnmapBuffer(ctx, vaimg->buf);
+            DdiMediaUtil_UnlockSurface(mediaSurface);
+            return VA_STATUS_ERROR_INVALID_PARAMETER;
+        }
+
+        bool fullImageCopy = src_width == dest_width && src_height == dest_height &&
             src_width == vaimg->width && src_height == vaimg->height &&
             src_width == mediaSurface->iWidth && src_height == mediaSurface->iHeight &&
-            mediaSurface->data_size == vaimg->data_size)
+            mediaSurface->data_size == vaimg->data_size &&
+            vaimg->data_size <= mappedSurfaceSize && vaimg->data_size <= mappedImageSize;
+        for (uint32_t plane = 0; fullImageCopy && plane < vaimg->num_planes; ++plane)
         {
-            //Copy data from image to surface
+            fullImageCopy = vaimg->offsets[plane] == surfaceOffsets[plane] &&
+                vaimg->pitches[plane] == surfacePitches[plane];
+        }
+
+        if (fullImageCopy)
+        {
             MOS_STATUS eStatus = MOS_SecureMemcpy(surfData, vaimg->data_size, imageData, vaimg->data_size);
             DDI_CHK_CONDITION((eStatus != MOS_STATUS_SUCCESS), "Failed to copy image to surface buffer.", VA_STATUS_ERROR_OPERATION_FAILED);
         }
         else
         {
-            uint8_t *ySrc = (uint8_t *)imageData + vaimg->offsets[0];
-            uint8_t *yDst = (uint8_t *)surfData;
-            DdiMedia_CopyPlane(yDst, mediaSurface->iPitch, ySrc, vaimg->pitches[0], src_height);
-
-            if (vaimg->num_planes > 1)
+            for (uint32_t plane = 0; plane < vaimg->num_planes; ++plane)
             {
-                DDI_MEDIA_SURFACE uPlane = *mediaSurface;
-
-                uint32_t realChromaHeight      = 0;
-                uint32_t alignedChromaHeight   = 0;
-                uint32_t chromaPitch           = 0;
-                DdiMedia_GetChromaPitchHeight(DdiMedia_MediaFormatToOsFormat(uPlane.format), uPlane.iPitch, uPlane.iRealHeight, &chromaPitch, &realChromaHeight);
-                DdiMedia_GetChromaPitchHeight(DdiMedia_MediaFormatToOsFormat(uPlane.format), uPlane.iPitch, uPlane.iHeight, &chromaPitch, &alignedChromaHeight);
-
-                uint8_t *uSrc = (uint8_t *)imageData + vaimg->offsets[1];
-                uint8_t *uDst = yDst + mediaSurface->iPitch * mediaSurface->iHeight;
-                DdiMedia_CopyPlane(uDst, chromaPitch, uSrc, vaimg->pitches[1], realChromaHeight);
-                if (vaimg->num_planes > 2)
-                {
-                    uint8_t *vSrc = (uint8_t *)imageData + vaimg->offsets[2];
-                    uint8_t *vDst = uDst + chromaPitch * alignedChromaHeight;
-                    DdiMedia_CopyPlane(vDst, chromaPitch, vSrc, vaimg->pitches[2], realChromaHeight);
-                }
+                uint8_t *src = (uint8_t *)imageData + vaimg->offsets[plane];
+                uint8_t *dst = (uint8_t *)surfData + surfaceOffsets[plane];
+                DdiMedia_CopyPlane(dst, surfacePitches[plane], src, vaimg->pitches[plane],
+                    plane == 0 ? src_height : chromaHeight);
             }
-        } 
+        }
 
         vaStatus = DdiMedia_UnmapBuffer(ctx, vaimg->buf);
         if (vaStatus != VA_STATUS_SUCCESS)
