@@ -3993,13 +3993,12 @@ VAStatus MediaLibvaInterfaceNext::GenerateVaImgFromMediaFormat(
     uint32_t offsetV                = reqInfo.Render.Offset;
     uint32_t heightBasedOffset      = static_cast<uint32_t>(mediaSurface->iHeight) *
         static_cast<uint32_t>(mediaSurface->iPitch);
-    bool encoderSurface             = (mediaSurface->surfaceUsageHint & VA_SURFACE_ATTRIB_USAGE_HINT_ENCODER) != 0;
-    bool encoderNv12OffsetMismatch  = encoderSurface && mediaSurface->format == Media_Format_NV12 &&
-        offsetU != heightBasedOffset;
-    bool encoderP010OffsetMismatch  = encoderSurface && mediaSurface->format == Media_Format_P010 &&
-        offsetU != heightBasedOffset;
-    bool waDisablesGmmOffset        = MEDIA_IS_WA(&mediaCtx->WaTable, WaDisableGmmLibOffsetInDeriveImage);
-    bool useGmmOffsets              = !waDisablesGmmOffset || encoderNv12OffsetMismatch;
+    const bool encoderSurface       = (mediaSurface->surfaceUsageHint & VA_SURFACE_ATTRIB_USAGE_HINT_ENCODER) != 0;
+    const bool encoderNv12          = encoderSurface && mediaSurface->format == Media_Format_NV12;
+    const bool encoderP0xx          = encoderSurface &&
+        (mediaSurface->format == Media_Format_P010 || mediaSurface->format == Media_Format_P012 ||
+         mediaSurface->format == Media_Format_P016);
+    const bool waDisablesGmmOffset  = MEDIA_IS_WA(&mediaCtx->WaTable, WaDisableGmmLibOffsetInDeriveImage);
     vaimg->data_size                = (uint32_t)gmmResourceInfo->GetSizeSurface();
 
     switch( mediaSurface->format )
@@ -4136,7 +4135,7 @@ VAStatus MediaLibvaInterfaceNext::GenerateVaImgFromMediaFormat(
         vaimg->pitches[2]               = mediaSurface->iPitch;
         vaimg->offsets[0]               = 0;
         vaimg->offsets[1]               =
-            (waDisablesGmmOffset && encoderP010OffsetMismatch) ?
+            (waDisablesGmmOffset && encoderP0xx) ?
                 offsetU : heightBasedOffset;
         vaimg->offsets[2]               = vaimg->offsets[1] + 2;
         break;
@@ -4173,15 +4172,15 @@ VAStatus MediaLibvaInterfaceNext::GenerateVaImgFromMediaFormat(
         vaimg->pitches[1]               =
         vaimg->pitches[2]               = mediaSurface->iPitch;
         vaimg->offsets[0]               = 0;
-        if (useGmmOffsets)
+        if (waDisablesGmmOffset)
         {
-            vaimg->offsets[1]           = offsetU;
-            vaimg->offsets[2]           = waDisablesGmmOffset ? heightBasedOffset + 1 : offsetV;
+            vaimg->offsets[1]           = encoderNv12 ? offsetU : heightBasedOffset;
+            vaimg->offsets[2]           = vaimg->offsets[1] + 1;
         }
         else
         {
-            vaimg->offsets[1]           = heightBasedOffset;
-            vaimg->offsets[2]           = heightBasedOffset + 1;
+            vaimg->offsets[1]           = offsetU;
+            vaimg->offsets[2]           = offsetV;
         }
         break;
     }
