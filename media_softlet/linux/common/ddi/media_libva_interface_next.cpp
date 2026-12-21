@@ -3991,6 +3991,12 @@ VAStatus MediaLibvaInterfaceNext::GenerateVaImgFromMediaFormat(
     reqInfo.ReqRender               = 1;
     gmmResourceInfo->GetOffset(reqInfo);
     uint32_t offsetV                = reqInfo.Render.Offset;
+    uint32_t heightBasedOffset      = mediaSurface->iHeight * mediaSurface->iPitch;
+    bool encoderSurface             = mediaSurface->surfaceUsageHint & VA_SURFACE_ATTRIB_USAGE_HINT_ENCODER;
+    bool gmmOffsetMismatch          = offsetU != heightBasedOffset;
+    // Bypass the workaround only when the encoder surface's UV origin proves the fallback wrong.
+    bool useGmmOffsets              = !MEDIA_IS_WA(&mediaCtx->WaTable, WaDisableGmmLibOffsetInDeriveImage) ||
+        (encoderSurface && gmmOffsetMismatch);
     vaimg->data_size                = (uint32_t)gmmResourceInfo->GetSizeSurface();
 
     switch( mediaSurface->format )
@@ -4126,8 +4132,16 @@ VAStatus MediaLibvaInterfaceNext::GenerateVaImgFromMediaFormat(
         vaimg->pitches[1]               =
         vaimg->pitches[2]               = mediaSurface->iPitch;
         vaimg->offsets[0]               = 0;
-        vaimg->offsets[1]               = offsetU;
-        vaimg->offsets[2]               = offsetV;
+        if (useGmmOffsets)
+        {
+            vaimg->offsets[1]           = offsetU;
+            vaimg->offsets[2]           = offsetV;
+        }
+        else
+        {
+            vaimg->offsets[1]           = heightBasedOffset;
+            vaimg->offsets[2]           = heightBasedOffset + 2;
+        }
         break;
     case Media_Format_Y410:
     case Media_Format_AYUV:
@@ -4162,8 +4176,16 @@ VAStatus MediaLibvaInterfaceNext::GenerateVaImgFromMediaFormat(
         vaimg->pitches[1]               =
         vaimg->pitches[2]               = mediaSurface->iPitch;
         vaimg->offsets[0]               = 0;
-        vaimg->offsets[1]           = offsetU;
-        vaimg->offsets[2]           = offsetV;
+        if (useGmmOffsets)
+        {
+            vaimg->offsets[1]           = offsetU;
+            vaimg->offsets[2]           = offsetV;
+        }
+        else
+        {
+            vaimg->offsets[1]           = heightBasedOffset;
+            vaimg->offsets[2]           = heightBasedOffset + 1;
+        }
         break;
     }
 
