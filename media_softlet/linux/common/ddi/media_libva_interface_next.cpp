@@ -3991,12 +3991,15 @@ VAStatus MediaLibvaInterfaceNext::GenerateVaImgFromMediaFormat(
     reqInfo.ReqRender               = 1;
     gmmResourceInfo->GetOffset(reqInfo);
     uint32_t offsetV                = reqInfo.Render.Offset;
-    uint32_t heightBasedOffset      = mediaSurface->iHeight * mediaSurface->iPitch;
-    bool encoderSurface             = mediaSurface->surfaceUsageHint & VA_SURFACE_ATTRIB_USAGE_HINT_ENCODER;
-    bool gmmOffsetMismatch          = offsetU != heightBasedOffset;
-    // Bypass the workaround only when the encoder surface's UV origin proves the fallback wrong.
-    bool useGmmOffsets              = !MEDIA_IS_WA(&mediaCtx->WaTable, WaDisableGmmLibOffsetInDeriveImage) ||
-        (encoderSurface && gmmOffsetMismatch);
+    uint32_t heightBasedOffset      = static_cast<uint32_t>(mediaSurface->iHeight) *
+        static_cast<uint32_t>(mediaSurface->iPitch);
+    bool encoderSurface             = (mediaSurface->surfaceUsageHint & VA_SURFACE_ATTRIB_USAGE_HINT_ENCODER) != 0;
+    bool encoderNv12OffsetMismatch  = encoderSurface && mediaSurface->format == Media_Format_NV12 &&
+        offsetU != heightBasedOffset;
+    bool encoderP010OffsetMismatch  = encoderSurface && mediaSurface->format == Media_Format_P010 &&
+        offsetU != heightBasedOffset;
+    bool waDisablesGmmOffset        = MEDIA_IS_WA(&mediaCtx->WaTable, WaDisableGmmLibOffsetInDeriveImage);
+    bool useGmmOffsets              = !waDisablesGmmOffset || encoderNv12OffsetMismatch;
     vaimg->data_size                = (uint32_t)gmmResourceInfo->GetSizeSurface();
 
     switch( mediaSurface->format )
@@ -4132,16 +4135,10 @@ VAStatus MediaLibvaInterfaceNext::GenerateVaImgFromMediaFormat(
         vaimg->pitches[1]               =
         vaimg->pitches[2]               = mediaSurface->iPitch;
         vaimg->offsets[0]               = 0;
-        if (useGmmOffsets)
-        {
-            vaimg->offsets[1]           = offsetU;
-            vaimg->offsets[2]           = offsetV;
-        }
-        else
-        {
-            vaimg->offsets[1]           = heightBasedOffset;
-            vaimg->offsets[2]           = heightBasedOffset + 2;
-        }
+        vaimg->offsets[1]               =
+            (waDisablesGmmOffset && encoderP010OffsetMismatch) ?
+                offsetU : heightBasedOffset;
+        vaimg->offsets[2]               = vaimg->offsets[1] + 2;
         break;
     case Media_Format_Y410:
     case Media_Format_AYUV:
@@ -4179,7 +4176,7 @@ VAStatus MediaLibvaInterfaceNext::GenerateVaImgFromMediaFormat(
         if (useGmmOffsets)
         {
             vaimg->offsets[1]           = offsetU;
-            vaimg->offsets[2]           = offsetV;
+            vaimg->offsets[2]           = waDisablesGmmOffset ? heightBasedOffset + 1 : offsetV;
         }
         else
         {
