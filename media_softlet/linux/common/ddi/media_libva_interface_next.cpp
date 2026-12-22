@@ -1565,7 +1565,12 @@ VAStatus MediaLibvaInterfaceNext::CopySurfaceToImage(
             GMM_REQ_OFFSET_INFO offsetInfo = {};
             offsetInfo.Plane = GMM_PLANE_U;
             offsetInfo.ReqRender = 1;
-            surface->pGmmResourceInfo->GetOffset(offsetInfo);
+            if (surface->pGmmResourceInfo->GetOffset(offsetInfo) != GMM_SUCCESS)
+            {
+                UnmapBuffer(ctx, image->buf);
+                MediaLibvaUtilNext::UnlockSurface(surface);
+                return VA_STATUS_ERROR_OPERATION_FAILED;
+            }
             uSrc = ySrc + offsetInfo.Render.Offset;
         }
         uint8_t *uDst = yDst + image->offsets[1];
