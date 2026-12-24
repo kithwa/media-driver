@@ -148,8 +148,12 @@ VAStatus DdiMediaFunctions::UnmapBuffer (
             if((mediaBuf->format != Media_Format_CPU) && (MediaLibvaInterfaceNext::MediaFormatToOsFormat(mediaBuf->format) != VA_STATUS_ERROR_UNSUPPORTED_RT_FORMAT))
             {
                 MosUtilities::MosLockMutex(&mediaCtx->BufferMutex);
-                MediaLibvaUtilNext::UnlockBuffer(mediaBuf);
+                VAStatus unlockStatus = MediaLibvaUtilNext::UnlockBuffer(mediaBuf);
                 MosUtilities::MosUnlockMutex(&mediaCtx->BufferMutex);
+                if (unlockStatus != VA_STATUS_SUCCESS)
+                {
+                    return unlockStatus;
+                }
             }
         break;
     }

@@ -1518,14 +1518,15 @@ void* MediaLibvaUtilNext::LockSurfaceInternal(DDI_MEDIA_SURFACE  *surface, uint3
     return surface->pData;
 }
 
-void MediaLibvaUtilNext::UnlockSurface(DDI_MEDIA_SURFACE  *surface)
+VAStatus MediaLibvaUtilNext::UnlockSurface(DDI_MEDIA_SURFACE  *surface)
 {
     DDI_FUNC_ENTER;
-    DDI_CHK_NULL(surface, "nullptr surface", );
-    DDI_CHK_NULL(surface->bo, "nullptr surface->bo", );
+    DDI_CHK_NULL(surface, "nullptr surface", VA_STATUS_ERROR_INVALID_SURFACE);
+    DDI_CHK_NULL(surface->bo, "nullptr surface->bo", VA_STATUS_ERROR_INVALID_SURFACE);
+    VAStatus vaStatus = VA_STATUS_SUCCESS;
     if (0 == surface->iRefCount)
     {
-        return;
+        return VA_STATUS_SUCCESS;
     }
 
     if((true == surface->bMapped) && (1 == surface->iRefCount))
@@ -1542,7 +1543,7 @@ void MediaLibvaUtilNext::UnlockSurface(DDI_MEDIA_SURFACE  *surface)
             }
             else if (surface->pShadowBuffer != nullptr)
             {
-                SwizzleSurfaceByHW(surface, true);
+                vaStatus = SwizzleSurfaceByHW(surface, true);
 
                 mos_bo_unmap(surface->pShadowBuffer->bo);
                 FreeBuffer(surface->pShadowBuffer);
@@ -1553,11 +1554,11 @@ void MediaLibvaUtilNext::UnlockSurface(DDI_MEDIA_SURFACE  *surface)
             }
             else if (surface->pSystemShadow)
             {
-                SwizzleSurface(surface->pMediaCtx,
-                               surface->pGmmResourceInfo,
-                               surface->bo->virt,
-                               (MOS_TILE_TYPE)surface->TileType,
-                               (uint8_t *)surface->pSystemShadow,
+                vaStatus = SwizzleSurface(surface->pMediaCtx,
+                                          surface->pGmmResourceInfo,
+                                          surface->bo->virt,
+                                          (MOS_TILE_TYPE)surface->TileType,
+                                          (uint8_t *)surface->pSystemShadow,
                                true,
                                surface->format);
                 MOS_DeleteArray(surface->pSystemShadow);
@@ -1587,7 +1588,7 @@ void MediaLibvaUtilNext::UnlockSurface(DDI_MEDIA_SURFACE  *surface)
 
     surface->iRefCount--;
 
-    return;
+    return vaStatus;
 }
 
 VAStatus MediaLibvaUtilNext::CreateShadowResource(DDI_MEDIA_SURFACE *surface)
@@ -1671,19 +1672,20 @@ void* MediaLibvaUtilNext::LockBuffer(DDI_MEDIA_BUFFER *buf, uint32_t flag)
     return buf->pData;
 }
 
-void MediaLibvaUtilNext::UnlockBuffer(DDI_MEDIA_BUFFER *buf)
+VAStatus MediaLibvaUtilNext::UnlockBuffer(DDI_MEDIA_BUFFER *buf)
 {
     DDI_FUNC_ENTER;
-    DDI_CHK_NULL(buf, "nullptr buf", );
+    DDI_CHK_NULL(buf, "nullptr buf", VA_STATUS_ERROR_INVALID_BUFFER);
+    VAStatus vaStatus = VA_STATUS_SUCCESS;
     if (0 == buf->iRefCount)
     {
-        return;
+        return VA_STATUS_SUCCESS;
     }
     if((true == buf->bMapped) && (Media_Format_CPU != buf->format) && (1 == buf->iRefCount))
     {
         if (nullptr != buf->pSurface)
         {
-            UnlockSurface(buf->pSurface);
+            vaStatus = UnlockSurface(buf->pSurface);
         }
         else
         {
@@ -1718,7 +1720,7 @@ void MediaLibvaUtilNext::UnlockBuffer(DDI_MEDIA_BUFFER *buf)
         // do nothing here
     }
     buf->iRefCount--;
-    return;
+    return vaStatus;
 }
 
 VAStatus MediaLibvaUtilNext::SwizzleSurface(
