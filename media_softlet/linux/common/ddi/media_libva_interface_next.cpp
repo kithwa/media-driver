@@ -1537,7 +1537,7 @@ VAStatus MediaLibvaInterfaceNext::CopySurfaceToImage(
     if (surfData == nullptr)
     {
         DDI_ASSERTMESSAGE("nullptr surfData.");
-        return vaStatus;
+        return vaStatus == VA_STATUS_SUCCESS ? VA_STATUS_ERROR_OPERATION_FAILED : vaStatus;
     }
 
     void *imageData = nullptr;
@@ -1587,9 +1587,7 @@ VAStatus MediaLibvaInterfaceNext::CopySurfaceToImage(
         return vaStatus;
     }
 
-    MediaLibvaUtilNext::UnlockSurface(surface);
-
-    return vaStatus;
+    return MediaLibvaUtilNext::UnlockSurface(surface);
 }
 
 VAStatus MediaLibvaInterfaceNext::GetImage(
