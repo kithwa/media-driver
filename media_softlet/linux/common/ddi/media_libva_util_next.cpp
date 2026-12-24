@@ -755,6 +755,8 @@ VAStatus MediaLibvaUtilNext::CreateExternalSurface(
     mediaSurface->TileType         = params.tileFormat;
     mediaSurface->isTiled          = (params.tileFormat != TILING_NONE) ? 1 : 0;
     mediaSurface->pData            = (uint8_t*) bo->virt;
+    mediaSurface->mapLayout        = DDI_MEDIA_MAP_LAYOUT_UNKNOWN;
+    mediaSurface->uvOffset         = 0;
     DDI_VERBOSEMESSAGE("Allocate external surface %7d bytes (%d x %d resource).", mediaSurface->pSurfDesc->uiSize, params.width, params.height);
     uint32_t event[] = {bo->handle, params.format, params.width, params.height, params.pitch, bo->size, params.tileFormat, params.cpTag};
     MOS_TraceEventExt(EVENT_VA_SURFACE, EVENT_TYPE_INFO, event, sizeof(event), &gmmResourceInfo->GetResFlags(), sizeof(GMM_RESOURCE_FLAG));
@@ -985,6 +987,8 @@ VAStatus MediaLibvaUtilNext::CreateInternalSurface(
     mediaSurface->TileType    = params.tileFormat;
     mediaSurface->isTiled     = (params.tileFormat != TILING_NONE) ? 1 : 0;
     mediaSurface->pData       = (uint8_t*) bo->virt;
+    mediaSurface->mapLayout   = DDI_MEDIA_MAP_LAYOUT_UNKNOWN;
+    mediaSurface->uvOffset    = 0;
     DDI_VERBOSEMESSAGE("Alloc %7d bytes (%d x %d resource, gmmTiledType %d)).",gmmSize, params.width, params.height, gmmResourceInfo->GetTileType());
     uint32_t event[] = {bo->handle, params.format, params.width, params.height, params.pitch, bo->size, params.tileFormat, params.cpTag};
     MOS_TraceEventExt(EVENT_VA_SURFACE, EVENT_TYPE_INFO, event, sizeof(event), &gmmResourceInfo->GetResFlags(), sizeof(GMM_RESOURCE_FLAG));
@@ -1387,6 +1391,8 @@ void* MediaLibvaUtilNext::LockSurfaceInternal(DDI_MEDIA_SURFACE  *surface, uint3
         surface->pData     = (uint8_t*)surface->bo->virt;
         surface->data_size = surface->bo->size;
         surface->bMapped   = true;
+        surface->mapLayout = DDI_MEDIA_MAP_LAYOUT_LINEAR;
+        surface->uvOffset  = static_cast<uint64_t>(surface->iPitch) * surface->iHeight;
 
         return surface->pData;
     }
@@ -1418,6 +1424,18 @@ void* MediaLibvaUtilNext::LockSurfaceInternal(DDI_MEDIA_SURFACE  *surface, uint3
             if (err == 0)
             {
                 surface->pData     = (uint8_t *)surface->pShadowBuffer->bo->virt;
+                GMM_REQ_OFFSET_INFO offsetInfo = {};
+                offsetInfo.Plane = GMM_PLANE_U;
+                offsetInfo.ReqRender = 1;
+                if (surface->pGmmResourceInfo->GetOffset(offsetInfo) == GMM_SUCCESS)
+                {
+                    surface->uvOffset = offsetInfo.Render.Offset64;
+                }
+                else
+                {
+                    surface->uvOffset = static_cast<uint64_t>(surface->iPitch) * surface->iHeight;
+                }
+                surface->mapLayout = DDI_MEDIA_MAP_LAYOUT_HW_SHADOW;
                 return true;
             }
         }
@@ -1444,10 +1462,24 @@ void* MediaLibvaUtilNext::LockSurfaceInternal(DDI_MEDIA_SURFACE  *surface, uint3
                                     surface->bo->virt,
                                     (MOS_TILE_TYPE)surface->TileType,
                                     (uint8_t *)surface->pSystemShadow,
-                                    false);
+                                    false,
+                                    surface->format);
         if(vaStatus == VA_STATUS_SUCCESS)
         {
             surface->pData = surface->pSystemShadow;
+            surface->uvOffset = static_cast<uint64_t>(surface->iPitch) * surface->iHeight;
+            if (surface->format == Media_Format_NV12 || surface->format == Media_Format_P010 ||
+                surface->format == Media_Format_P012)
+            {
+                GMM_REQ_OFFSET_INFO offsetInfo = {};
+                offsetInfo.Plane = GMM_PLANE_U;
+                offsetInfo.ReqRender = 1;
+                if (surface->pGmmResourceInfo->GetOffset(offsetInfo) == GMM_SUCCESS)
+                {
+                    surface->uvOffset = offsetInfo.Render.Offset64;
+                }
+            }
+            surface->mapLayout = DDI_MEDIA_MAP_LAYOUT_SW_SHADOW;
             return true;
         }
 
@@ -1473,14 +1505,15 @@ void* MediaLibvaUtilNext::LockSurfaceInternal(DDI_MEDIA_SURFACE  *surface, uint3
     return surface->pData;
 }
 
-void MediaLibvaUtilNext::UnlockSurface(DDI_MEDIA_SURFACE  *surface)
+VAStatus MediaLibvaUtilNext::UnlockSurface(DDI_MEDIA_SURFACE  *surface)
 {
     DDI_FUNC_ENTER;
-    DDI_CHK_NULL(surface, "nullptr surface", );
-    DDI_CHK_NULL(surface->bo, "nullptr surface->bo", );
+    DDI_CHK_NULL(surface, "nullptr surface", VA_STATUS_ERROR_INVALID_SURFACE);
+    DDI_CHK_NULL(surface->bo, "nullptr surface->bo", VA_STATUS_ERROR_INVALID_SURFACE);
+    VAStatus vaStatus = VA_STATUS_SUCCESS;
     if (0 == surface->iRefCount)
     {
-        return;
+        return VA_STATUS_SUCCESS;
     }
 
     if((true == surface->bMapped) && (1 == surface->iRefCount))
@@ -1497,7 +1530,7 @@ void MediaLibvaUtilNext::UnlockSurface(DDI_MEDIA_SURFACE  *surface)
             }
             else if (surface->pShadowBuffer != nullptr)
             {
-                SwizzleSurfaceByHW(surface, true);
+                vaStatus = SwizzleSurfaceByHW(surface, true);
 
                 mos_bo_unmap(surface->pShadowBuffer->bo);
                 FreeBuffer(surface->pShadowBuffer);
@@ -1508,13 +1541,13 @@ void MediaLibvaUtilNext::UnlockSurface(DDI_MEDIA_SURFACE  *surface)
             }
             else if (surface->pSystemShadow)
             {
-                SwizzleSurface(surface->pMediaCtx,
-                               surface->pGmmResourceInfo,
-                               surface->bo->virt,
-                               (MOS_TILE_TYPE)surface->TileType,
-                               (uint8_t *)surface->pSystemShadow,
-                               true);
-
+                vaStatus = SwizzleSurface(surface->pMediaCtx,
+                                          surface->pGmmResourceInfo,
+                                          surface->bo->virt,
+                                          (MOS_TILE_TYPE)surface->TileType,
+                                          (uint8_t *)surface->pSystemShadow,
+                               true,
+                               surface->format);
                 MOS_DeleteArray(surface->pSystemShadow);
                 surface->pSystemShadow = nullptr;
 
@@ -1532,6 +1565,8 @@ void MediaLibvaUtilNext::UnlockSurface(DDI_MEDIA_SURFACE  *surface)
         surface->pData       = nullptr;
         surface->bo->virt    = nullptr;
         surface->bMapped     = false;
+        surface->mapLayout   = DDI_MEDIA_MAP_LAYOUT_UNKNOWN;
+        surface->uvOffset    = 0;
     }
     else
     {
@@ -1540,7 +1575,7 @@ void MediaLibvaUtilNext::UnlockSurface(DDI_MEDIA_SURFACE  *surface)
 
     surface->iRefCount--;
 
-    return;
+    return vaStatus;
 }
 
 VAStatus MediaLibvaUtilNext::CreateShadowResource(DDI_MEDIA_SURFACE *surface)
@@ -1621,19 +1656,20 @@ void* MediaLibvaUtilNext::LockBuffer(DDI_MEDIA_BUFFER *buf, uint32_t flag)
     return buf->pData;
 }
 
-void MediaLibvaUtilNext::UnlockBuffer(DDI_MEDIA_BUFFER *buf)
+VAStatus MediaLibvaUtilNext::UnlockBuffer(DDI_MEDIA_BUFFER *buf)
 {
     DDI_FUNC_ENTER;
-    DDI_CHK_NULL(buf, "nullptr buf", );
+    DDI_CHK_NULL(buf, "nullptr buf", VA_STATUS_ERROR_INVALID_BUFFER);
+    VAStatus vaStatus = VA_STATUS_SUCCESS;
     if (0 == buf->iRefCount)
     {
-        return;
+        return VA_STATUS_SUCCESS;
     }
     if((true == buf->bMapped) && (Media_Format_CPU != buf->format) && (1 == buf->iRefCount))
     {
         if (nullptr != buf->pSurface)
         {
-            UnlockSurface(buf->pSurface);
+            vaStatus = UnlockSurface(buf->pSurface);
         }
         else
         {
@@ -1668,7 +1704,7 @@ void MediaLibvaUtilNext::UnlockBuffer(DDI_MEDIA_BUFFER *buf)
         // do nothing here
     }
     buf->iRefCount--;
-    return;
+    return vaStatus;
 }
 
 VAStatus MediaLibvaUtilNext::SwizzleSurface(
@@ -1677,7 +1713,8 @@ VAStatus MediaLibvaUtilNext::SwizzleSurface(
     void                       *pLockedAddr, 
     uint32_t                   TileType, 
     uint8_t                    *pResourceBase, 
-    bool                       bUpload)
+    bool                       bUpload,
+    DDI_MEDIA_FORMAT           format)
 {
     uint32_t            uiSize         = 0, uiPitch = 0;
     GMM_RES_COPY_BLT    gmmResCopyBlt  = {0};
@@ -1707,7 +1744,50 @@ VAStatus MediaLibvaUtilNext::SwizzleSurface(
         gmmResCopyBlt.Blt.Height = uiSize/uiPitch;
     }
 
-    pGmmResInfo->CpuBlt(&gmmResCopyBlt);
+    const bool supportsExplicitPlanes =
+        (format == Media_Format_NV12 || format == Media_Format_P010 || format == Media_Format_P012);
+    if (supportsExplicitPlanes)
+    {
+        GMM_RESOURCE_FLAG gmmFlags = pGmmResInfo->GetResFlags();
+        GMM_REQ_OFFSET_INFO offsetInfo = {};
+        offsetInfo.Plane = GMM_PLANE_U;
+        offsetInfo.ReqRender = 1;
+        if (!gmmFlags.Info.Linear && !gmmFlags.Info.RedecribedPlanes && !gmmFlags.Gpu.CCS &&
+            gmmResCopyBlt.Blt.Width != 0 && gmmResCopyBlt.Blt.Height != 0 &&
+            (gmmResCopyBlt.Blt.Height & 1) == 0 &&
+            pGmmResInfo->GetOffset(offsetInfo) == GMM_SUCCESS &&
+            offsetInfo.Render.XOffset == 0 && offsetInfo.Render.YOffset == 0 &&
+            offsetInfo.Render.ZOffset == 0 &&
+            offsetInfo.Render.Offset64 >= static_cast<uint64_t>(gmmResCopyBlt.Blt.Height) * uiPitch &&
+            offsetInfo.Render.Offset64 + static_cast<uint64_t>(gmmResCopyBlt.Blt.Height / 2) * uiPitch <= uiSize &&
+            pGmmResInfo->GetPlanarXOffset(GMM_PLANE_U) == 0)
+        {
+            GMM_RES_COPY_BLT lumaBlt = gmmResCopyBlt;
+            GMM_RES_COPY_BLT chromaBlt = gmmResCopyBlt;
+            const uint64_t gpuUvRow = pGmmResInfo->GetPlanarYOffset(GMM_PLANE_U);
+            if (gpuUvRow <= UINT32_MAX)
+            {
+                lumaBlt.Blt.Height = gmmResCopyBlt.Blt.Height;
+                chromaBlt.Gpu.OffsetY = static_cast<uint32_t>(gpuUvRow);
+                chromaBlt.Sys.pData = static_cast<uint8_t *>(gmmResCopyBlt.Sys.pData) + offsetInfo.Render.Offset64;
+                chromaBlt.Sys.BufferSize -= static_cast<uint32_t>(offsetInfo.Render.Offset64);
+                chromaBlt.Blt.Height = gmmResCopyBlt.Blt.Height / 2;
+
+                const uint8_t lumaStatus = pGmmResInfo->CpuBlt(&lumaBlt);
+                const uint8_t chromaStatus = pGmmResInfo->CpuBlt(&chromaBlt);
+                vaStatus = (lumaStatus == 0 || chromaStatus == 0)
+                    ? VA_STATUS_ERROR_OPERATION_FAILED
+                    : VA_STATUS_SUCCESS;
+                return vaStatus;
+            }
+        }
+    }
+
+    const uint8_t cpuBltStatus = pGmmResInfo->CpuBlt(&gmmResCopyBlt);
+    if (cpuBltStatus == 0)
+    {
+        vaStatus = VA_STATUS_ERROR_OPERATION_FAILED;
+    }
 
     return vaStatus;
 }

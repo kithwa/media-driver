@@ -613,7 +613,7 @@ public:
     //! \param  [in] surface
     //!         Ddi media surface
     //!
-    static void UnlockSurface(DDI_MEDIA_SURFACE *surface);
+    static VAStatus UnlockSurface(DDI_MEDIA_SURFACE *surface);
 
     //!
     //! \brief  Lock buffer
@@ -634,7 +634,7 @@ public:
     //! \param  [in] buf
     //!         Ddi media buffer
     //!
-    static void UnlockBuffer(DDI_MEDIA_BUFFER *buf);
+    static VAStatus UnlockBuffer(DDI_MEDIA_BUFFER *buf);
 
     //!
     //! \brief  Swizzle Surface
@@ -660,7 +660,8 @@ public:
         void                       *pLockedAddr, 
         uint32_t                   TileType, 
         uint8_t                    *pResourceBase, 
-        bool                       bUpload);
+        bool                       bUpload,
+        DDI_MEDIA_FORMAT          format);
 
     //!
     //! \brief  Create buffer
