@@ -1351,7 +1351,12 @@ void* MediaLibvaUtilNext::LockSurface(DDI_MEDIA_SURFACE *surface, uint32_t flag)
     {
         if ((MosUtilities::MosAtomicIncrement(&surface->iRefCount) == 1) && (false == surface->bMapped))
         {
-           return LockSurfaceInternal(surface, flag);
+            void *data = LockSurfaceInternal(surface, flag);
+            if (data == nullptr)
+            {
+                MosUtilities::MosAtomicDecrement(&surface->iRefCount);
+            }
+            return data;
         }
         else
         {
@@ -1449,11 +1454,16 @@ void* MediaLibvaUtilNext::LockSurfaceInternal(DDI_MEDIA_SURFACE  *surface, uint3
 
     auto DoSwSwizzle = [&]()->bool
     {
-        mos_bo_map(surface->bo, flag & MOS_LOCKFLAG_WRITEONLY);
+        if (mos_bo_map(surface->bo, flag & MOS_LOCKFLAG_WRITEONLY) != 0)
+        {
+            return false;
+        }
 
         surface->pSystemShadow = MOS_NewArray(uint8_t, surface->bo->size);
         if (!surface->pSystemShadow)
         {
+            mos_bo_unmap(surface->bo);
+            surface->bo->virt = nullptr;
             return false;
         }
 
@@ -1486,6 +1496,8 @@ void* MediaLibvaUtilNext::LockSurfaceInternal(DDI_MEDIA_SURFACE  *surface, uint3
         // SW swizzle failed
         MOS_DeleteArray(surface->pSystemShadow);
         surface->pSystemShadow = nullptr;
+        mos_bo_unmap(surface->bo);
+        surface->bo->virt = nullptr;
         return false;
     };
 
@@ -1615,8 +1627,11 @@ void* MediaLibvaUtilNext::LockBuffer(DDI_MEDIA_BUFFER *buf, uint32_t flag)
     {
         if (nullptr != buf->pSurface)
         {
-            LockSurface(buf->pSurface, flag);
-            buf->pData = buf->pSurface->pData;
+            buf->pData = (uint8_t *)LockSurface(buf->pSurface, flag);
+            if (buf->pData == nullptr)
+            {
+                return nullptr;
+            }
         }
         else
         {
