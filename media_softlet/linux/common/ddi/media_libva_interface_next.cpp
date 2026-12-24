@@ -1958,7 +1958,11 @@ VAStatus MediaLibvaInterfaceNext::PutImage(
             return vaStatus;
         }
 
-        MediaLibvaUtilNext::UnlockSurface(mediaSurface);
+        vaStatus = MediaLibvaUtilNext::UnlockSurface(mediaSurface);
+        if (vaStatus != VA_STATUS_SUCCESS)
+        {
+            return vaStatus;
+        }
     }
     MOS_TraceEventExt(EVENT_VA_PUT, EVENT_TYPE_END, nullptr, 0, nullptr, 0);
     return VA_STATUS_SUCCESS;
