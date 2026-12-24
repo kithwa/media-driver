@@ -660,7 +660,8 @@ public:
         void                       *pLockedAddr, 
         uint32_t                   TileType, 
         uint8_t                    *pResourceBase, 
-        bool                       bUpload);
+        bool                       bUpload,
+        DDI_MEDIA_FORMAT          format);
 
     //!
     //! \brief  Create buffer
