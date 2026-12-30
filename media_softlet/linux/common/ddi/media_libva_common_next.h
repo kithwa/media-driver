@@ -240,6 +240,14 @@ struct DDI_MEDIA_CONTEXT;
 typedef struct DDI_MEDIA_CONTEXT *PDDI_MEDIA_CONTEXT;
 
 struct _DDI_MEDIA_BUFFER;
+typedef enum _DDI_MEDIA_MAP_LAYOUT
+{
+    DDI_MEDIA_MAP_LAYOUT_UNKNOWN = 0,
+    DDI_MEDIA_MAP_LAYOUT_LINEAR,
+    DDI_MEDIA_MAP_LAYOUT_HW_SHADOW,
+    DDI_MEDIA_MAP_LAYOUT_SW_SHADOW
+} DDI_MEDIA_MAP_LAYOUT;
+
 typedef struct _DDI_MEDIA_SURFACE
 {
     // for hwcomposer, remove this after we have a solution
@@ -280,6 +288,9 @@ typedef struct _DDI_MEDIA_SURFACE
     _DDI_MEDIA_BUFFER       *pShadowBuffer;
 
     uint32_t                uiMapFlag;
+
+    DDI_MEDIA_MAP_LAYOUT    mapLayout;
+    uint64_t                uvOffset;
 
     uint32_t                uiVariantFlag;
     int                     memType;

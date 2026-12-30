@@ -1555,24 +1555,13 @@ VAStatus MediaLibvaInterfaceNext::CopySurfaceToImage(
     CopyPlane(yDst, image->pitches[0], ySrc, surface->iPitch, image->height);
     if (image->num_planes > 1)
     {
-        uint8_t *uSrc = ySrc + surface->iPitch * surface->iHeight;
-        if (surface->pShadowBuffer != nullptr && surface->pGmmResourceInfo != nullptr &&
-            MEDIA_IS_WA(&mediaCtx->WaTable, WaDisableGmmLibOffsetInDeriveImage) &&
-            (surface->surfaceUsageHint & VA_SURFACE_ATTRIB_USAGE_HINT_ENCODER) &&
-            (surface->format == Media_Format_NV12 || surface->format == Media_Format_P010 ||
-             surface->format == Media_Format_P012))
+        uint64_t uvOffset = static_cast<uint64_t>(surface->iPitch) * surface->iHeight;
+        if ((surface->mapLayout == DDI_MEDIA_MAP_LAYOUT_HW_SHADOW ||
+             surface->mapLayout == DDI_MEDIA_MAP_LAYOUT_SW_SHADOW) && surface->uvOffset != 0)
         {
-            GMM_REQ_OFFSET_INFO offsetInfo = {};
-            offsetInfo.Plane = GMM_PLANE_U;
-            offsetInfo.ReqRender = 1;
-            if (surface->pGmmResourceInfo->GetOffset(offsetInfo) != GMM_SUCCESS)
-            {
-                UnmapBuffer(ctx, image->buf);
-                MediaLibvaUtilNext::UnlockSurface(surface);
-                return VA_STATUS_ERROR_OPERATION_FAILED;
-            }
-            uSrc = ySrc + offsetInfo.Render.Offset;
+            uvOffset = surface->uvOffset;
         }
+        uint8_t *uSrc = ySrc + uvOffset;
         uint8_t *uDst = yDst + image->offsets[1];
         uint32_t chromaPitch       = 0;
         uint32_t chromaHeight      = 0;
@@ -1946,7 +1935,13 @@ VAStatus MediaLibvaInterfaceNext::PutImage(
                 GetChromaPitchHeight(MediaFormatToOsFormat(uPlane.format), uPlane.iPitch, uPlane.iHeight, &chromaPitch, &chromaHeight);
 
                 uint8_t *uSrc = (uint8_t *)imageData + vaimg->offsets[1];
-                uint8_t *uDst = yDst + mediaSurface->iPitch * mediaSurface->iHeight;
+                uint64_t uvOffset = static_cast<uint64_t>(mediaSurface->iPitch) * mediaSurface->iHeight;
+                if ((mediaSurface->mapLayout == DDI_MEDIA_MAP_LAYOUT_HW_SHADOW ||
+                     mediaSurface->mapLayout == DDI_MEDIA_MAP_LAYOUT_SW_SHADOW) && mediaSurface->uvOffset != 0)
+                {
+                    uvOffset = mediaSurface->uvOffset;
+                }
+                uint8_t *uDst = yDst + uvOffset;
                 CopyPlane(uDst, chromaPitch, uSrc, vaimg->pitches[1], chromaHeight);
                 if (vaimg->num_planes > 2)
                 {
@@ -4150,9 +4145,7 @@ VAStatus MediaLibvaInterfaceNext::GenerateVaImgFromMediaFormat(
         vaimg->pitches[1]               =
         vaimg->pitches[2]               = mediaSurface->iPitch;
         vaimg->offsets[0]               = 0;
-        vaimg->offsets[1]               =
-            (waDisablesGmmOffset && encoderP0xx) ?
-                offsetU : heightBasedOffset;
+        vaimg->offsets[1]               = encoderP0xx ? offsetU : heightBasedOffset;
         vaimg->offsets[2]               = vaimg->offsets[1] + 2;
         break;
     case Media_Format_Y410:
