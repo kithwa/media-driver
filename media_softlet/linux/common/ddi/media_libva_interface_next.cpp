@@ -1556,6 +1556,23 @@ VAStatus MediaLibvaInterfaceNext::CopySurfaceToImage(
     if (image->num_planes > 1)
     {
         uint8_t *uSrc = ySrc + surface->iPitch * surface->iHeight;
+        if (surface->pShadowBuffer != nullptr && surface->pGmmResourceInfo != nullptr &&
+            MEDIA_IS_WA(&mediaCtx->WaTable, WaDisableGmmLibOffsetInDeriveImage) &&
+            (surface->surfaceUsageHint & VA_SURFACE_ATTRIB_USAGE_HINT_ENCODER) &&
+            (surface->format == Media_Format_NV12 || surface->format == Media_Format_P010 ||
+             surface->format == Media_Format_P012))
+        {
+            GMM_REQ_OFFSET_INFO offsetInfo = {};
+            offsetInfo.Plane = GMM_PLANE_U;
+            offsetInfo.ReqRender = 1;
+            if (surface->pGmmResourceInfo->GetOffset(offsetInfo) != GMM_SUCCESS)
+            {
+                UnmapBuffer(ctx, image->buf);
+                MediaLibvaUtilNext::UnlockSurface(surface);
+                return VA_STATUS_ERROR_OPERATION_FAILED;
+            }
+            uSrc = ySrc + offsetInfo.Render.Offset;
+        }
         uint8_t *uDst = yDst + image->offsets[1];
         uint32_t chromaPitch       = 0;
         uint32_t chromaHeight      = 0;
@@ -3991,6 +4008,13 @@ VAStatus MediaLibvaInterfaceNext::GenerateVaImgFromMediaFormat(
     reqInfo.ReqRender               = 1;
     gmmResourceInfo->GetOffset(reqInfo);
     uint32_t offsetV                = reqInfo.Render.Offset;
+    uint32_t heightBasedOffset      = static_cast<uint32_t>(mediaSurface->iHeight) *
+        static_cast<uint32_t>(mediaSurface->iPitch);
+    const bool encoderSurface       = (mediaSurface->surfaceUsageHint & VA_SURFACE_ATTRIB_USAGE_HINT_ENCODER) != 0;
+    const bool encoderNv12          = encoderSurface && mediaSurface->format == Media_Format_NV12;
+    const bool encoderP0xx          = encoderSurface &&
+        (mediaSurface->format == Media_Format_P010 || mediaSurface->format == Media_Format_P012);
+    const bool waDisablesGmmOffset  = MEDIA_IS_WA(&mediaCtx->WaTable, WaDisableGmmLibOffsetInDeriveImage);
     vaimg->data_size                = (uint32_t)gmmResourceInfo->GetSizeSurface();
 
     switch( mediaSurface->format )
@@ -4126,7 +4150,9 @@ VAStatus MediaLibvaInterfaceNext::GenerateVaImgFromMediaFormat(
         vaimg->pitches[1]               =
         vaimg->pitches[2]               = mediaSurface->iPitch;
         vaimg->offsets[0]               = 0;
-        vaimg->offsets[1]               = mediaSurface->iHeight * mediaSurface->iPitch;
+        vaimg->offsets[1]               =
+            (waDisablesGmmOffset && encoderP0xx) ?
+                offsetU : heightBasedOffset;
         vaimg->offsets[2]               = vaimg->offsets[1] + 2;
         break;
     case Media_Format_Y410:
@@ -4162,9 +4188,9 @@ VAStatus MediaLibvaInterfaceNext::GenerateVaImgFromMediaFormat(
         vaimg->pitches[1]               =
         vaimg->pitches[2]               = mediaSurface->iPitch;
         vaimg->offsets[0]               = 0;
-        if(MEDIA_IS_WA(&mediaCtx->WaTable, WaDisableGmmLibOffsetInDeriveImage))
+        if (waDisablesGmmOffset)
         {
-            vaimg->offsets[1]           = mediaSurface->iHeight * mediaSurface->iPitch;
+            vaimg->offsets[1]           = encoderNv12 ? offsetU : heightBasedOffset;
             vaimg->offsets[2]           = vaimg->offsets[1] + 1;
         }
         else
